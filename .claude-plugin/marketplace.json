@@ -11,7 +11,7 @@
       "name": "elipse-e3",
       "source": "./plugins/elipse-e3",
       "description": "Rules and helper scripts for working on Elipse E3 / Elipse Power applications through their script and screen exports",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "keywords": ["elipse", "e3", "elipse-power", "scada", "vbscript", "hmi"]
     }
   ]

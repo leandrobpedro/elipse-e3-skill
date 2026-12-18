@@ -1,6 +1,6 @@
 ---
 name: elipse-e3
-description: Field-tested rules and helper scripts for Elipse E3 and Elipse Power SCADA projects. Covers editing the "Documentação de Scripts" VBScript exports (.prj.vbs / .lib.vbs, Windows-1252) and screen / XControl CSV exports without corrupting them, E3 script-slot and scope rules (Sub/End Sub slots, RunProcedure, Item shadowing, Screen vs Parent), link expressions, Viewer/server timing, layers, himetric/pixel/point/colour conversion, and screen design that E3 draws well. Use it whenever the user works on an E3 or Elipse Power application — mentions E3, Elipse, E3 Studio, Viewer, a .prj / .lib / .dom file, an XControl, a script slot, an E3 screen or its CSV, himetric, or asks to write VBScript that runs inside E3 — even if they never name this skill.
+description: Field-tested rules and helper scripts for Elipse E3 and Elipse Power SCADA projects. Covers editing the "Documentação de Scripts" VBScript exports (.prj.vbs / .lib.vbs, Windows-1252) and screen / XControl CSV exports without corrupting them, E3 script-slot and scope rules (Sub/End Sub slots, RunProcedure, Item shadowing, Screen vs Parent), link expressions, Viewer/server timing, remote-Viewer performance (round trips, server DOM proxies), layers, himetric/pixel/point/colour conversion, and screen design that E3 draws well. Use it whenever the user works on an E3 or Elipse Power application — mentions E3, Elipse, E3 Studio, Viewer, a .prj / .lib / .dom file, an XControl, a script slot, an E3 screen or its CSV, himetric, or asks to write VBScript that runs inside E3 — even if they never name this skill.
 ---
 
 # Elipse E3 / Elipse Power
@@ -105,6 +105,12 @@ Read it before writing more than a few lines of E3 VBScript.
    Collect the names first, then delete.
 8. **Log with `Application.Trace "[ProcName] message"`.** A failed `RunProcedure`
    writes nothing anywhere, so trace around calls that cross objects.
+9. **In a remote Viewer, every touch of a server object is a network round
+   trip**, including each call on a DOM that a server procedure returned. Count
+   calls, not bytes: bring XML across as text once and parse it in the Viewer,
+   and let server procedures walk server objects and return one string. An
+   XControl property won't take an object with `Set`, so pass `node.xml`.
+   Details and the measuring log line are in §14 of the scripting reference.
 
 ## Screens
 

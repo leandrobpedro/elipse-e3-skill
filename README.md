@@ -19,7 +19,7 @@ plugins/elipse-e3/
   skills/elipse-e3/
     SKILL.md                           core rules; loaded when the skill triggers
     references/
-      scripting.md                     slots, scopes, RunProcedure, links, timing, XControls
+      scripting.md                     slots, scopes, RunProcedure, links, timing, XControls, remote Viewers
       screens-csv.md                   CSV format, import behaviour, editing recipes, UI patterns
       ui-design.md                     units, fonts, fixed layouts, layers
       project-setup.md                 repo layout, .gitattributes, CLAUDE.md template

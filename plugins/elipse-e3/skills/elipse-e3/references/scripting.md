@@ -19,6 +19,7 @@ was seen to work. **Inferred** means it fits what was observed but wasn't proven
 11. XControls
 12. Read-only Viewers, licences and versions
 13. Logging and error handling
+14. Remote Viewers: count the round trips
 
 ---
 
@@ -142,7 +143,9 @@ expression = scripts.RunProcedure("BuildExpressionFromXml", groupNode.xml)
 ```
 
 A node of a document that the *callee's* scope created does travel back and forth.
-To be safe, serialise anyway. For E3 objects, prefer letting the callee do its own
+To be safe, serialise anyway. A document that a **server** procedure returns is not
+copied to the Viewer: the Viewer gets a proxy, and every call on it crosses the
+process boundary (see §14). For E3 objects, prefer letting the callee do its own
 `Application.GetObject(path)` and pass the path.
 
 ## 6. Names that collide with E3 (confirmed)
@@ -260,6 +263,12 @@ Set frame = Application.GetFrame(name, True)  ' create a named frame (one window
   constructor dies (missing source object, bad path), the control keeps its design
   state. Draw that state as neutral or "not found", never as "Online" or "OK", and
   have the constructor set an explicit error text when its source is missing.
+- **An XControl property won't take an object with `Set`** (confirmed).
+  `Set xc.Node = domNode` fails with *"Object doesn't support this property or
+  method"*, even on a `Variant` property. Pass text instead (`xc.Node =
+  domNode.xml`) and parse it inside the XControl. *Inferred:* the constructor
+  runs at `Activate()`, so properties set between `AddObject(..., False)` and
+  `Activate()` are already there when it runs.
 - XControl handlers are named `<Class>_Constructor`, `<Class>_On<Prop>Changed`,
   and so on. Their scope is the XControl. Project procedures go through
   `Application.GetObject(...).RunProcedure`.
@@ -289,3 +298,126 @@ Set frame = Application.GetFrame(name, True)  ' create a named frame (one window
   check `Err.Number`, trace `Err.Description`, then `On Error Goto 0`.
 - Script-generated messages (`MsgBox`, traces) can be English or the UI language.
   Follow the project's convention and be consistent.
+
+## 14. Remote Viewers: count the round trips
+
+A screen that opens instantly on the server machine can take seconds in a Viewer on
+another computer. Screen scripts run in the Viewer, but every touch of a **server
+object** (a tag, a data folder, a driver, or a DOM a server procedure built) is a
+call to the server. Locally that costs microseconds; over a network, a round trip.
+What matters is how many calls a screen makes, not what each one does.
+
+**Measure it.** E3 logs a line per screen open:
+
+```
+Screen[Screens.TagTable].Open: Duration=1.288sec Sent=2564(278.8KB) Recv=2564(211.8KB)
+```
+
+`Sent`/`Recv` count messages to and from the server. Compare before and after a
+change on the remote Viewer, not on the server machine.
+
+**What one application measured** (a signal table, one remote Viewer):
+
+| Change | Duration | Messages | Received |
+|---|---|---|---|
+| Before | 1.288 s | 2564 | 211.8 KB |
+| XML parsed in the Viewer instead of a server DOM | 0.421 s | 139 | 1010.9 KB |
+| Server sends only the part of the XML the screen needs | 0.421 s | 143 | 113.9 KB |
+
+Cutting 900 KB did not change the duration; cutting messages did. Send fewer,
+bigger answers (confirmed on that network).
+
+### A DOM from a server procedure is a remote object (confirmed)
+
+`Set doc = Application.GetObject("Data.Scripts").RunProcedure("GetXmlDoc")` returns
+a proxy to a document that lives on the server. Each `selectNodes`,
+`selectSingleNode`, `getAttribute` and `.text` on it, and on any node from it, is
+a round trip. A loop that reads five fields per record makes thousands of them.
+
+Bring the text across once and parse it in the Viewer:
+
+```vbscript
+Private Function LoadLocalXmlDoc()
+    Set LoadLocalXmlDoc = Nothing
+
+    Dim xmlText
+    xmlText = Application.GetObject("Data.Globals.XmlContent").Value & ""   ' one round trip
+
+    Dim doc
+    Set doc = CreateObject("MSXML2.DOMDocument.6.0")                       ' lives in the Viewer
+    doc.async = False
+    doc.setProperty "SelectionLanguage", "XPath"
+    If Not doc.loadXML(xmlText) Then
+        Application.Trace "[LoadLocalXmlDoc] " & doc.parseError.reason
+        Exit Function
+    End If
+    Set LoadLocalXmlDoc = doc
+End Function
+```
+
+The loops that read the document don't change; they just stop crossing the
+network. Rules that come with it:
+
+- **Editing still works.** Change the local copy and send the text back
+  (`RunProcedure "CommitXml", doc.xml`). Never pass a node of the local copy to the
+  server (§5).
+- **Read a fresh copy before an edit**, and keep it as the screen's copy only once
+  the commit succeeds. A copy kept since the screen opened would overwrite changes
+  made in another Viewer.
+- **Cache read-only views.** Selecting, paging and filtering can reuse the copy
+  read when the screen (or tab) opened. Reload on explicit refresh.
+- **Big document, small screen:** let a server procedure cut out what the screen
+  needs and return it as text (one call, smaller answer). If the call fails (a
+  read-only Viewer may not call server methods, §12), fall back to reading the
+  whole tag:
+
+  ```vbscript
+  On Error Resume Next
+  xmlText = scripts.RunProcedure("GetPartXml", xpath) & ""
+  If Err.Number <> 0 Then Application.Trace "[Load] GetPartXml failed: " & Err.Description : xmlText = ""
+  On Error GoTo 0
+  If xmlText = "" Then xmlText = Application.GetObject("Data.Globals.XmlContent").Value & ""
+  ```
+
+  A missing server procedure (not pasted yet) takes the same fallback, so the
+  Viewer side can go in first.
+
+### Walk server objects on the server (inferred)
+
+`For Each obj In driverFolder` from a Viewer costs a call per object plus one per
+property read (`TypeName`, `Name`, `PathName`, `DocString`, `Value`, `Quality`
+...). Walking a driver's tags, or reading the state of every device one by one,
+easily reaches thousands of calls. Write a server procedure that walks and reads,
+builds an XML string (`MSXML2.DOMDocument` + `setAttribute` escapes the text for
+you), and returns `doc.xml`. The Viewer parses it locally and makes one call.
+
+Watch for helpers called inside loops: a `DeviceState(id)` that reads three tags,
+called once per row, multiplies. Read everything once into a dictionary, then let
+the loop read the dictionary.
+
+### Other calls worth removing
+
+- **Searching a folder for an object by property** (`For Each obj In folder: If
+  obj.ID = id`) is a call per object. If the object's name follows a rule
+  (`"Item" & id`), build the path instead.
+- **`RunProcedure` per row** for a pure formatting helper: copy the helper into
+  the screen's scope. Mark both copies to change together.
+- **Rebuilding rows on every filter.** Each new XControl row with links to tags
+  subscribes them on the server (*inferred*: about one message per row). Hide the
+  rows and reuse them: on the next rebuild move and show the ones you need and
+  create only the missing ones. Two traps, both hit in practice:
+  - **Key by the string you assigned, not by reading the property back.** A
+    property typed as a tag (`IOTag`) takes a path string when you write it, but
+    reading it returns the tag object, so it is no dictionary key for the path.
+    Keep your own map, row name → path, filled when the row is created.
+  - **Rebuild the pool on every clear** from the rows actually on the screen
+    (`For Each obj In Screen`). A reference kept from one rebuild to the next can
+    point to a row that was deleted in between, and touching it fails with
+    *"Object doesn't support this property or method"*.
+
+### What is left is the live data
+
+A screen whose rows each link to their own tag still pays about one message per
+row it creates (*inferred* from the counts above). Past that point the only lever
+is creating fewer rows at once: page the list, or show the first page and create
+the rest on demand.

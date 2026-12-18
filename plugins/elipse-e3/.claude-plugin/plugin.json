@@ -1,6 +1,6 @@
 {
   "name": "elipse-e3",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rules and helper scripts for working on Elipse E3 / Elipse Power applications through their script and screen exports",
   "author": {
     "name": "Leandro B. Pedro"
